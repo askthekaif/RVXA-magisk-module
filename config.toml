@@ -9,7 +9,6 @@ remove-rv-integrations-checks = true
 
 [YouTube]
 apkmirror-dlurl = "https://www.apkmirror.com/apk/google-inc/youtube"
-uptodown-dlurl = "https://youtube.en.uptodown.com/android"
 archive-dlurl = "https://archive.org/download/jhc-apks/apks/com.google.android.youtube"
 patches-source = "anddea/revanced-patches"
 cli-source = "MorpheApp/morphe-cli"
@@ -18,11 +17,11 @@ build-mode = "both"
 module-prop-name = "rvxa-yt-kaif"
 patches-version = "v5.0.0-dev.2"
 version = "auto"
-included-patches = "'Hide shortcuts' 'MaterialYou'"
+included-patches = "'MaterialYou'"
 patcher-args = "-e 'Settings for YouTube' -OrvxSettingsLabel=RVXA"
 
 [Music]
-uptodown-dlurl = "https://youtube-music.en.uptodown.com/android"
+apkmirror-dlurl = "https://www.apkmirror.com/apk/google-inc/youtube-music"
 archive-dlurl = "https://archive.org/download/jhc-apks/apks/com.google.android.apps.youtube.music"
 arch = "both"
 patches-source = "anddea/revanced-patches"
