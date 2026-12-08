@@ -71,10 +71,15 @@ get_prebuilts() {
 	local cl_dir=${patches_src%/*}
 	cl_dir=${TEMP_DIR}/${cl_dir,,}-rv
 	[ -d "$cl_dir" ] || mkdir "$cl_dir"
+	local patches_file="" cli_file="" patches_tag=""
 
 	for src_ver in "Patches $patches_src $patches_ver" "CLI $cli_src $cli_ver"; do
 		set -- $src_ver
 		local tag=$1 src=$2 ver=${3-}
+		if [ "$tag" = "CLI" ] && [[ "$patches_file" == *.reseam ]]; then
+			cli_file="-"
+			continue
+		fi
 
 		local dir=${src%/*}
 		dir=${TEMP_DIR}/${dir,,}-rv
@@ -148,25 +153,95 @@ get_prebuilts() {
 		if [ "$tag" = "Patches" ]; then
 			if [ "$grab_cl" = "true" ]; then echo -e "[Changelog](https://github.com/${src}/releases/tag/${tag_name})\n" >>"${cl_dir}/changelog.md"; fi
 			if [ "$REMOVE_RV_INTEGRATIONS_CHECKS" = "true" ]; then
-				local extensions_ext
-				extensions_ext=$(unzip -l "${file}" "extensions/shared.*" | grep -o "shared\..*") extensions_ext="${extensions_ext#*.}"
-				if ! (
-					mkdir -p "${file}-zip" || return 1
-					unzip -qo "${file}" -d "${file}-zip" || return 1
-					java -cp "${BIN_DIR}/paccer.jar:${BIN_DIR}/dexlib2.jar" com.jhc.Main "${file}-zip/extensions/shared.${extensions_ext}" "${file}-zip/extensions/shared-patched.${extensions_ext}" || return 1
-					mv -f "${file}-zip/extensions/shared-patched.${extensions_ext}" "${file}-zip/extensions/shared.${extensions_ext}" || return 1
-					rm "${file}" || return 1
-					cd "${file}-zip" || abort
-					zip -0rq "${CWD}/${file}" . || return 1
-				) >&2; then
-					echo >&2 "Patching integrations checks failed"
+				local extensions_path
+				extensions_path=$(unzip -Z1 "${file}" 2>/dev/null | grep -m1 -E '^extensions/shared\.[^/]+$' || :)
+				if [ -n "$extensions_path" ]; then
+					if ! (
+						mkdir -p "${file}-zip" || return 1
+						unzip -qo "${file}" -d "${file}-zip" || return 1
+						java -cp "${BIN_DIR}/paccer.jar:${BIN_DIR}/dexlib2.jar" com.jhc.Main "${file}-zip/${extensions_path}" "${file}-zip/${extensions_path%.*}-patched.${extensions_path##*.}" || return 1
+						mv -f "${file}-zip/${extensions_path%.*}-patched.${extensions_path##*.}" "${file}-zip/${extensions_path}" || return 1
+						rm "${file}" || return 1
+						cd "${file}-zip" || abort
+						zip -0rq "${CWD}/${file}" . || return 1
+					) >&2; then
+						echo >&2 "Patching integrations checks failed"
+					fi
+					rm -r "${file}-zip" || :
 				fi
-				rm -r "${file}-zip" || :
 			fi
 		fi
-		echo -n "$file "
+		if [ "$tag" = "Patches" ]; then
+			patches_file=$file
+			patches_tag=$tag_name
+		else
+			cli_file=$file
+		fi
 	done
-	echo
+	if [[ "$patches_file" == *.reseam ]]; then
+		local reseam_info
+		reseam_info=$(get_reseam_runtime "$patches_file" "$patches_src" "$patches_tag") || return 1
+		local reseam_bin reseam_trust
+		read -r reseam_bin reseam_trust <<<"$reseam_info"
+		printf '%s %s %s %s\n' "$patches_file" "$cli_file" "$reseam_bin" "$reseam_trust"
+	else
+		printf '%s %s\n' "$patches_file" "$cli_file"
+	fi
+}
+
+get_reseam_runtime() {
+	local bundle_file=$1 patches_src=$2 patches_tag=$3
+	if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
+		epr "ReSeam bundles currently require the Linux x86_64 CLI"
+		return 1
+	fi
+
+	local manifest engine_version bundle_version index_file patches_release index_asset trust_key embedded_key
+	manifest=$(unzip -p "$bundle_file" manifest.toml) || return 1
+	engine_version=$(sed -n 's/^engine = "\([^"]*\)"/\1/p' <<<"$manifest")
+	bundle_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' <<<"$manifest")
+	if [ -z "$engine_version" ] || [ -z "$bundle_version" ]; then
+		epr "Could not read ReSeam engine and bundle versions from '$bundle_file'"
+		return 1
+	fi
+
+	index_file="${TEMP_DIR}/reseam-index-${bundle_version}.json"
+	if [ ! -f "$index_file" ]; then
+		patches_release=$(gh_req "https://api.github.com/repos/${patches_src}/releases/tags/${patches_tag}" -) || return 1
+		index_asset=$(jq -ce '.assets[] | select(.name == "patches.json")' <<<"$patches_release") || {
+			epr "ReSeam release '$patches_tag' does not publish patches.json"
+			return 1
+		}
+		gh_dl "$index_file" "$(jq -r '.url' <<<"$index_asset")" >&2 || return 1
+	fi
+	if ! jq -e --arg version "$bundle_version" '.releases | any(.version == $version)' "$index_file" >/dev/null; then
+		epr "ReSeam index '$index_file' does not contain bundle version '$bundle_version'"
+		return 1
+	fi
+	trust_key=$(jq -er '.bundle.public_key' "$index_file") || return 1
+	embedded_key=$(unzip -p "$bundle_file" manifest.pubkey | od -An -tx1 | tr -d ' \n')
+	if [ "${embedded_key,,}" != "${trust_key,,}" ]; then
+		epr "ReSeam bundle signer does not match '$index_file'"
+		return 1
+	fi
+
+	local reseam_release reseam_asset reseam_bin expected_sha256 actual_sha256
+	reseam_release=$(gh_req "https://api.github.com/repos/Reseam/reseam/releases/tags/v${engine_version}" -) || return 1
+	reseam_asset=$(jq -ce '.assets[] | select(.name == "reseam-linux-x64")' <<<"$reseam_release") || {
+		epr "ReSeam CLI v${engine_version} has no Linux x86_64 asset"
+		return 1
+	}
+	reseam_bin="${TEMP_DIR}/reseam-${engine_version}-linux-x64"
+	gh_dl "$reseam_bin" "$(jq -r '.url' <<<"$reseam_asset")" >&2 || return 1
+	expected_sha256=$(jq -er '.digest | sub("^sha256:"; "")' <<<"$reseam_asset") || return 1
+	actual_sha256=$(sha256sum "$reseam_bin" | awk '{print $1}') || return 1
+	if [ "$actual_sha256" != "$expected_sha256" ]; then
+		rm -f "$reseam_bin"
+		epr "ReSeam CLI v${engine_version} checksum mismatch"
+		return 1
+	fi
+	chmod +x "$reseam_bin" || return 1
+	printf '%s %s\n' "$reseam_bin" "$trust_key"
 }
 
 set_prebuilts() {
@@ -347,6 +422,56 @@ patches_list() {
 
 	fi
 	echo "$op"
+}
+
+reseam_supported_version() {
+	local bundle_json=$1 pkg_name=$2
+	jq -er --arg pkg "$pkg_name" '
+		[.patches[]
+		 | .compatibility.packages[]?
+		 | select(.package == $pkg)
+		 | .versions[]?]
+		| group_by(.)
+		| map({version: .[0], count: length})
+		| sort_by([.count, (.version | split(".") | map(tonumber))])
+		| last.version // empty
+	' <<<"$bundle_json"
+}
+
+reseam_option_reference() {
+	local bundle_json=$1 pkg_name=$2 option_name=$3
+	jq -er --arg pkg "$pkg_name" --arg option "$option_name" '
+		[.patches[]
+		 | select(any(.compatibility.packages[]?; .package == $pkg))
+		 | select(any(.options[]?; .key == $option))
+		 | "\(.bundle)/\(.id).\($option)"]
+		| first // empty
+	' <<<"$bundle_json"
+}
+
+reseam_patch_id() {
+	local bundle_json=$1 pkg_name=$2 patch_name=$3
+	jq -er --arg pkg "$pkg_name" --arg name "$patch_name" '
+		[.patches[]
+		 | select(.name == $name)
+		 | select(any(.compatibility.packages[]?; .package == $pkg))
+		 | .id]
+		| first // empty
+	' <<<"$bundle_json"
+}
+
+reseam_add_material_theme() {
+	local -n reseam_args_ref=$1
+	local bundle_json=$2 pkg_name=$3
+	local bundle_name theme_id dark_option light_option
+	bundle_name=$(jq -er '.patches[0].bundle' <<<"$bundle_json") || return 1
+	theme_id=$(reseam_patch_id "$bundle_json" "$pkg_name" Theme) || return 1
+	dark_option="$bundle_name/$theme_id.darkThemeColor=@android:color/system_neutral1_900"
+	light_option="$bundle_name/$theme_id.lightThemeColor=@android:color/system_neutral1_100"
+	if isoneof "$dark_option" "${reseam_args_ref[@]}"; then return 0; fi
+	reseam_args_ref+=(--enable Theme
+		--option "$dark_option"
+		--option "$light_option")
 }
 
 isoneof() {
@@ -585,6 +710,18 @@ get_direct_resp() { __DIRECT_APKNAME__=$(awk -F/ '{print $NF}' <<<"$1"); }
 
 patch_apk() {
 	local stock_input=$1 patched_apk=$2 patcher_args=$3 cli_jar=$4 patches_jar=$5
+	if [[ "$patches_jar" = *.reseam ]]; then
+		local reseam_bin=$6 trust_key=$7
+		shift 7
+		local -a cmd=("$reseam_bin" patch "$stock_input" --bundle "$patches_jar" --trust "$trust_key"
+			--keystore ks-p12.keystore --keystore-password 123456789 --output "$patched_apk" "$@")
+		pr "$(printf '%q ' "${cmd[@]}")"
+		if "${cmd[@]}"; then [ -f "$patched_apk" ]; else
+			rm -f "$patched_apk"
+			return 1
+		fi
+		return
+	fi
 	local tmp_files
 	tmp_files="$(pwd)/$(mktemp -d -p "$TEMP_DIR")"
 
@@ -617,6 +754,7 @@ check_sig() {
 build_rv() {
 	eval "declare -A args=${1#*=}"
 	local version="" pkg_name=""
+	local reseam_mode=false reseam_bundle_json=""
 	local mode_arg=${args[build_mode]} version_mode=${args[version]}
 	local app_name=${args[app_name]}
 	local app_name_l=${app_name,,}
@@ -657,19 +795,109 @@ build_rv() {
 
 	local is_experimental="false"
 	if [ "$version_mode" = "experimental" ]; then is_experimental="true"; fi
-	list_patches=$(patches_list "$cli_jar" "$patches_jar" "$pkg_name" "$is_experimental") || return 1
+	if [ -n "${args[reseam_bin]}" ]; then
+		reseam_mode=true
+		if ! reseam_bundle_json=$("${args[reseam_bin]}" bundle list --json "${args[ptjar]}" --trust "${args[reseam_trust]}"); then
+			epr "Could not inspect ReSeam bundle '${args[ptjar]}'"
+			return 1
+		fi
+		list_patches=$(jq -r '.patches[] | "Name: \(.name)"' <<<"$reseam_bundle_json") || return 1
+	else
+		list_patches=$(patches_list "$cli_jar" "$patches_jar" "$pkg_name" "$is_experimental") || return 1
+	fi
+
+	local -a reseam_base_args=()
+	if [ "$reseam_mode" = true ]; then
+		local reseam_preset=recommended patch_name option_string option_name option_value option_reference
+		local legacy_index
+		local -a legacy_args=()
+		if [ "${args[exclusive_patches]}" = true ]; then reseam_preset=none; fi
+		reseam_base_args+=(--preset "$reseam_preset")
+		while IFS= read -r patch_name; do
+			[ -n "$patch_name" ] || continue
+			if [ "$patch_name" = MaterialYou ]; then
+				reseam_add_material_theme reseam_base_args "$reseam_bundle_json" "$pkg_name" || {
+					epr "Could not map MaterialYou to a ReSeam Theme patch for '$pkg_name'"
+					return 1
+				}
+			else
+				reseam_base_args+=(--enable "$patch_name")
+			fi
+		done < <(list_args "${args[included_patches]}")
+		while IFS= read -r patch_name; do
+			[ -n "$patch_name" ] || continue
+			if [ "$patch_name" = MaterialYou ] || [ "$patch_name" = "Dark theme" ]; then patch_name=Theme; fi
+			reseam_base_args+=(--disable "$patch_name")
+		done < <(list_args "${args[excluded_patches]}")
+
+		if [ -n "${args[patcher_args]}" ]; then eval "legacy_args=(${args[patcher_args]})"; fi
+		for ((legacy_index = 0; legacy_index < ${#legacy_args[@]}; legacy_index++)); do
+			case "${legacy_args[legacy_index]}" in
+				-e | --enable | -d | --disable)
+					local legacy_action=${legacy_args[legacy_index]}
+					legacy_index=$((legacy_index + 1))
+					if ((legacy_index >= ${#legacy_args[@]})); then
+						epr "Missing patch name after '$legacy_action' in patcher-args"
+						return 1
+					fi
+					patch_name=${legacy_args[legacy_index]}
+					if [ "$patch_name" = "Dark theme" ]; then patch_name=Theme; fi
+					if [ "$legacy_action" = -e ] || [ "$legacy_action" = --enable ]; then
+						reseam_base_args+=(--enable "$patch_name")
+					else
+						reseam_base_args+=(--disable "$patch_name")
+					fi
+					;;
+				-O*)
+					option_string=${legacy_args[legacy_index]#-O}
+					if [[ "$option_string" != *=* ]]; then
+						epr "Invalid ReVanced option '${legacy_args[legacy_index]}' in patcher-args"
+						return 1
+					fi
+					option_name=${option_string%%=*}
+					option_value=${option_string#*=}
+					if [ "$option_name" = materialYou ] && [ "$option_value" = true ]; then
+						reseam_add_material_theme reseam_base_args "$reseam_bundle_json" "$pkg_name" || {
+							epr "Could not map materialYou to a ReSeam Theme patch for '$pkg_name'"
+							return 1
+						}
+					else
+						option_reference=$(reseam_option_reference "$reseam_bundle_json" "$pkg_name" "$option_name") || {
+							epr "ReSeam bundle has no option '$option_name' for '$pkg_name'"
+							return 1
+						}
+						reseam_base_args+=(--option "$option_reference=$option_value")
+					fi
+					;;
+				--exclusive)
+					reseam_base_args+=(--preset none)
+					;;
+				*)
+					epr "Unsupported legacy patcher argument '${legacy_args[legacy_index]}' for ReSeam"
+					return 1
+					;;
+			esac
+		done
+	fi
 	local get_latest_ver=false
 	if isoneof "$version_mode" "auto" "experimental"; then
-		if ! version=$(get_patch_last_supported_ver "$list_patches" "$pkg_name" "${args[included_patches]}" "$is_experimental"); then
+		if [ "$reseam_mode" = true ]; then
+			if ! version=$(reseam_supported_version "$reseam_bundle_json" "$pkg_name"); then
+				epr "No ReSeam-compatible app versions found for '$pkg_name'"
+				return 1
+			fi
+		elif ! version=$(get_patch_last_supported_ver "$list_patches" "$pkg_name" "${args[included_patches]}" "$is_experimental"); then
 			epr "get_patch_last_supported_ver failed '$list_patches'"
 			return
 		elif [ -z "$version" ]; then get_latest_ver="true"; fi
 	elif [ "$version_mode" = "latest" ]; then
 		get_latest_ver="true"
 		p_patcher_args+=("-f")
+		if [ "$reseam_mode" = true ]; then reseam_base_args+=(--ignore-versions); fi
 	else
 		version=$version_mode
 		p_patcher_args+=("-f")
+		if [ "$reseam_mode" = true ]; then reseam_base_args+=(--ignore-versions); fi
 	fi
 	if [ $get_latest_ver = "true" ]; then
 		pkgvers=$(get_"${dl_from}"_vers)
@@ -734,7 +962,11 @@ build_rv() {
 	log "${table}: ${version}"
 
 	local microg_patch
-	microg_patch=$(grep "^Name: " <<<"$list_patches" | grep -i "gmscore\|microg" || :) microg_patch=${microg_patch#*: }
+	if [ "$reseam_mode" = true ]; then
+		microg_patch=""
+	else
+		microg_patch=$(grep "^Name: " <<<"$list_patches" | grep -i "gmscore\|microg" || :) microg_patch=${microg_patch#*: }
+	fi
 	if [ -n "$microg_patch" ] && [[ ${p_patcher_args[*]} =~ $microg_patch ]]; then
 		wpr "You cant include/exclude microg patch as that's done by rvmm builder automatically."
 		p_patcher_args=("${p_patcher_args[@]//-[ei] ${microg_patch}/}")
@@ -780,7 +1012,21 @@ build_rv() {
 
 		local apk_output="${BUILD_DIR}/${app_name_l}-${rv_brand_f}-v${version_f}-${arch_f}.apk"
 		if [ "${NORB:-}" != true ] || { [ ! -f "$patched_apk" ] && [ ! -f "$apk_output" ]; }; then
-			if ! patch_apk "$stock_apk_to_patch" "$patched_apk" "${patcher_args[*]}" "${args[cli]}" "${args[ptjar]}"; then
+			local patch_failed=false
+			if [ "$reseam_mode" = true ]; then
+				local reseam_arch=$arch
+				if [ "$reseam_arch" = arm-v7a ]; then reseam_arch=armeabi-v7a; fi
+				local -a current_reseam_args=("${reseam_base_args[@]}")
+				if [ "$reseam_arch" != all ]; then current_reseam_args+=(--abi "$reseam_arch"); fi
+				if [ "$build_mode" = module ]; then current_reseam_args+=(--mount); fi
+				if ! patch_apk "$stock_apk_to_patch" "$patched_apk" "" "${args[cli]}" "${args[ptjar]}" \
+					"${args[reseam_bin]}" "${args[reseam_trust]}" "${current_reseam_args[@]}"; then
+					patch_failed=true
+				fi
+			elif ! patch_apk "$stock_apk_to_patch" "$patched_apk" "${patcher_args[*]}" "${args[cli]}" "${args[ptjar]}"; then
+				patch_failed=true
+			fi
+			if [ "$patch_failed" = true ]; then
 				epr "Building '${table}' failed!"
 				return 0
 			fi

@@ -83,10 +83,14 @@ for table_name in $(toml_get_table_names); do
 		epr "Could not get prebuilts"
 		continue
 	fi
-	read -r patches_jar cli_jar <<<"$PREBUILTS"
+	read -r patches_jar cli_jar reseam_bin reseam_trust <<<"$PREBUILTS"
 	app_args[cli]=$cli_jar
 	app_args[ptjar]=$patches_jar
-	if [[ -v cliriplib[${app_args[cli]}] ]]; then app_args[riplib]=${cliriplib[${app_args[cli]}]}; else
+	app_args[reseam_bin]=$reseam_bin
+	app_args[reseam_trust]=$reseam_trust
+	if [ -n "$reseam_bin" ]; then
+		app_args[riplib]=false
+	elif [[ -v cliriplib[${app_args[cli]}] ]]; then app_args[riplib]=${cliriplib[${app_args[cli]}]}; else
 		if [[ $(java -jar "${app_args[cli]}" patch 2>&1) == *rip-lib* ]]; then
 			cliriplib[${app_args[cli]}]=true
 			app_args[riplib]=true

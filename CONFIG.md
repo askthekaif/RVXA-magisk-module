@@ -46,6 +46,9 @@ patcher-args = """\
   -Oanother-option=value \
   """
 
+# .reseam patch releases automatically use the matching ReSeam engine; cli-source and cli-version are ignored for these releases.
+# ReSeam builds currently require Linux x86_64. Legacy -e, -d and -O options are translated when the bundle has matching patches/options.
+
 excluded-patches = """\
   'Some Patch' \
   'Some Other Patch' \
