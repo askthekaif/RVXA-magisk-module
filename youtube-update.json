@@ -1,6 +1,6 @@
 {
-  "version": "v21.45.90 ()",
-  "versionCode": 72,
-  "zipUrl": "https://github.com/askthekaif/RVXA-magisk-module/releases/download/72/youtube-rvxa-module-v21.45.90-all.zip",
+  "version": "v21.45.90 (v5.0.0-dev.2)",
+  "versionCode": 73,
+  "zipUrl": "https://github.com/askthekaif/RVXA-magisk-module/releases/download/73/youtube-rvxa-module-v21.45.90-all.zip",
   "changelog": "https://raw.githubusercontent.com/askthekaif/RVXA-magisk-module/update/build.md"
 }

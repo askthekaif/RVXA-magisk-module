@@ -7,5 +7,5 @@ Use [zygisk-detach](https://github.com/j-hc/zygisk-detach) to detach YouTube and
 
 [rvxa-magisk-module](https://github.com/askthekaif/rvxa-magisk-module)
   
-Patches: anddea/revanced-patches/patches-5.0.0-dev.2.reseam  
+Patches: anddea/patches-5.0.0-dev.2.reseam  
 [Changelog](https://github.com/anddea/revanced-patches/releases/tag/v5.0.0-dev.2)  
