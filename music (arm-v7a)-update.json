@@ -1,6 +1,6 @@
 {
-  "version": "v9.15.51 (4.4.0-dev.6)",
-  "versionCode": 71,
-  "zipUrl": "https://github.com/askthekaif/RVXA-magisk-module/releases/download/71/youtube-music-rvxa-module-v9.15.51-arm-v7a.zip",
+  "version": "v9.45.51 ()",
+  "versionCode": 72,
+  "zipUrl": "https://github.com/askthekaif/RVXA-magisk-module/releases/download/72/youtube-music-rvxa-module-v9.45.51-arm-v7a.zip",
   "changelog": "https://raw.githubusercontent.com/askthekaif/RVXA-magisk-module/update/build.md"
 }
