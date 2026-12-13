@@ -142,7 +142,9 @@ get_prebuilts() {
 
 			file="${dir}/${name}"
 			gh_dl "$file" "$url" >&2 || return 1
-			echo "$tag: ${src}/${name}  " >>"${cl_dir}/changelog.md"
+			local log_src=$src
+			if [ "$tag" = "Patches" ]; then log_src=${src%%/*}; fi
+			echo "$tag: ${log_src}/${name}  " >>"${cl_dir}/changelog.md"
 		else
 			local grab_cl="false"
 			name=$(basename "$file")
@@ -1047,7 +1049,7 @@ build_rv() {
 
 		module_config "$base_template" "$pkg_name" "$version" "$arch"
 
-		local patches_ver=$(echo "$patches_jar" | sed -n 's|.*/patches-\(.*\)\.mpp|\1|p')
+		local patches_ver=$(echo "$patches_jar" | sed -n 's|.*/patches-\(.*\)\.[^.]*$|v\1|p')
 		module_prop \
 			"${args[module_prop_name]}" \
 			"${args[rv_brand]} ${app_name}" \
