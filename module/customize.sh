@@ -2,6 +2,9 @@
 export MODULE_HOT_INSTALL_REQUEST="true"
 MODDIR="$MODPATH" . "$MODPATH/utils.sh"
 
+# Do not let a stale system-app recovery hook run on later boots.
+rm -f "/data/adb/post-fs-data.d/$PKG_NAME-uninstall.sh"
+
 ui_print ""
 if [ -n "$MODULE_ARCH" ] && [ "$MODULE_ARCH" != "$ARCH" ]; then
 	abort "ERROR: Wrong arch
@@ -144,9 +147,12 @@ ui_print "* Mounting $PKG_NAME"
 mkdir -p "/data/adb/rvhc"
 mv -f "$MODPATH/base.apk" "$RVPATH"
 
+MOUNT_OK=false
 if ! op=$(su -M -c mount -o bind "$RVPATH" "$BASEPATH/base.apk" 2>&1); then
 	ui_print "ERROR: Mount failed!"
 	ui_print "$op"
+else
+	MOUNT_OK=true
 fi
 am force-stop "$PKG_NAME"
 
@@ -175,6 +181,11 @@ fi
 
 rm -rf "${MODPATH:?}/bin" "$MODPATH/stock/"
 cp -f "$MODPATH/module.prop" "$MODPATH/module.prop.orig"
+if [ "$MOUNT_OK" = true ]; then
+	rm -f "/data/adb/post-fs-data.d/$PKG_NAME-uninstall.sh"
+else
+	abort "APK mount failed; recovery hook was retained"
+fi
 
 ui_print "* Done. No need to reboot."
 ui_print "  by kAiF (github.com/askthekaif) & j-hc (github.com/j-hc)"
