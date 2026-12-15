@@ -175,6 +175,7 @@ fi
 
 rm -rf "${MODPATH:?}/bin" "$MODPATH/stock/"
 cp -f "$MODPATH/module.prop" "$MODPATH/module.prop.orig"
+rm -f "/data/adb/post-fs-data.d/$PKG_NAME-uninstall.sh"
 
 ui_print "* Done. No need to reboot."
 ui_print "  by kAiF (github.com/askthekaif) & j-hc (github.com/j-hc)"
